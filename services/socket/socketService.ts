@@ -3,6 +3,8 @@ import { io } from 'socket.io-client/dist/socket.io.js';
 
 import { SOCKET_URL } from '@/services/socket/config';
 import type {
+    DoorUnlockRequestedPayload,
+    PodCheckinConfirmedPayload,
     PodQrPayload,
     SocketEventHandlers,
     SocketIdentity,
@@ -106,6 +108,63 @@ function parseQrPayload(payload: unknown): PodQrPayload {
     };
 }
 
+function parsePodCheckinConfirmedPayload(payload: unknown): PodCheckinConfirmedPayload {
+    const raw = (payload ?? {}) as Record<string, unknown>;
+    const candidate =
+        raw.payload && typeof raw.payload === 'object'
+            ? (raw.payload as Record<string, unknown>)
+            : raw;
+
+    const sessionExpiresInRaw = candidate.session_expires_in;
+    const sessionExpiresIn =
+        typeof sessionExpiresInRaw === 'number'
+            ? sessionExpiresInRaw
+            : Number(sessionExpiresInRaw ?? 0);
+
+    return {
+        pod_id: typeof candidate.pod_id === 'string' ? candidate.pod_id : '',
+        booking_id: typeof candidate.booking_id === 'string' ? candidate.booking_id : '',
+        customer_name: typeof candidate.customer_name === 'string' ? candidate.customer_name : '',
+        action: typeof candidate.action === 'string' ? candidate.action : '',
+        session_expires_in: Number.isFinite(sessionExpiresIn) ? Math.max(0, sessionExpiresIn) : 0,
+    };
+}
+
+function parseDoorUnlockRequestedPayload(payload: unknown): DoorUnlockRequestedPayload {
+    const raw = (payload ?? {}) as Record<string, unknown>;
+    const payloadCandidate =
+        raw.payload && typeof raw.payload === 'object'
+            ? (raw.payload as Record<string, unknown>)
+            : raw;
+    const dataCandidate =
+        payloadCandidate.data && typeof payloadCandidate.data === 'object'
+            ? (payloadCandidate.data as Record<string, unknown>)
+            : payloadCandidate;
+
+    const sources = [dataCandidate, payloadCandidate, raw];
+    const getString = (keys: string[]) => {
+        for (const source of sources) {
+            for (const key of keys) {
+                const value = source[key];
+                if (typeof value === 'string' && value.trim().length > 0) {
+                    return value;
+                }
+            }
+        }
+
+        return '';
+    };
+
+    return {
+        pod_id: getString(['pod_id', 'podId']),
+        requested_at: getString(['requested_at', 'requestedAt', 'timestamp']),
+        booking_id: getString(['booking_id', 'bookingId']),
+        key_type: getString(['key_type', 'keyType']),
+        type: getString(['type', 'status', 'result']),
+        message: getString(['message', 'msg', 'detail']),
+    };
+}
+
 function subscribe(handlers: SocketEventHandlers) {
     const onConnect = () => handlers.onConnect?.();
     const onDisconnect = (reason: string) => handlers.onDisconnect?.(reason);
@@ -113,6 +172,12 @@ function subscribe(handlers: SocketEventHandlers) {
     const onDeviceRegistered = (payload: unknown) => handlers.onDeviceRegistered?.(payload);
     const onLatestQr = (payload: unknown) => handlers.onLatestQr?.(parseQrPayload(payload));
     const onUpdatedQr = (payload: unknown) => handlers.onUpdatedQr?.(parseQrPayload(payload));
+    const onPodCheckinConfirmed = (payload: unknown) =>
+        handlers.onPodCheckinConfirmed?.(parsePodCheckinConfirmedPayload(payload));
+    const onDoorUnlockRequested = (payload: unknown) => {
+        console.log('[socket] door:unlock_requested raw', payload);
+        handlers.onDoorUnlockRequested?.(parseDoorUnlockRequestedPayload(payload));
+    };
     const onSocketError = (payload: unknown) => handlers.onSocketError?.(payload);
     const onConnectError = (error: Error) => handlers.onConnectError?.(error);
 
@@ -123,6 +188,8 @@ function subscribe(handlers: SocketEventHandlers) {
     socket.on('device:registered', onDeviceRegistered);
     socket.on('pod_qr_code:latest', onLatestQr);
     socket.on('pod_qr_code:updated', onUpdatedQr);
+    socket.on('POD_CHECKIN_CONFIRMED', onPodCheckinConfirmed);
+    socket.on('door:unlock_requested', onDoorUnlockRequested);
     socket.on('socket:error', onSocketError);
     socket.on('connect_error', onConnectError);
 
@@ -134,6 +201,8 @@ function subscribe(handlers: SocketEventHandlers) {
         socket.off('device:registered', onDeviceRegistered);
         socket.off('pod_qr_code:latest', onLatestQr);
         socket.off('pod_qr_code:updated', onUpdatedQr);
+        socket.off('POD_CHECKIN_CONFIRMED', onPodCheckinConfirmed);
+        socket.off('door:unlock_requested', onDoorUnlockRequested);
         socket.off('socket:error', onSocketError);
         socket.off('connect_error', onConnectError);
     };

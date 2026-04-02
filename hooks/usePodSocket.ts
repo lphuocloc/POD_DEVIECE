@@ -4,6 +4,8 @@ import { HEARTBEAT_INTERVAL_MS } from '@/services/socket/config';
 import { socketService } from '@/services/socket/socketService';
 import type {
     ConnectionStatus,
+    DoorUnlockRequestedPayload,
+    PodCheckinConfirmedPayload,
     PodQrPayload,
     SocketIdentity,
 } from '@/services/socket/types';
@@ -21,9 +23,14 @@ export function usePodSocket(options: UsePodSocketOptions = {}) {
         useState<ConnectionStatus>('disconnected');
     const [currentQr, setCurrentQr] = useState<PodQrPayload | null>(null);
     const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
+    const [displayMode, setDisplayMode] = useState<'qr' | 'keypad'>('qr');
+    const [checkinSession, setCheckinSession] = useState<PodCheckinConfirmedPayload | null>(null);
+    const [sessionRemainingSeconds, setSessionRemainingSeconds] = useState(0);
+    const [doorUnlockStatus, setDoorUnlockStatus] = useState<DoorUnlockRequestedPayload | null>(null);
     const [error, setError] = useState<string | null>(null);
 
     const pingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+    const countdownIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
     const clearPing = useCallback(() => {
         if (pingIntervalRef.current) {
@@ -31,6 +38,48 @@ export function usePodSocket(options: UsePodSocketOptions = {}) {
             pingIntervalRef.current = null;
         }
     }, []);
+
+    const clearCountdown = useCallback(() => {
+        if (countdownIntervalRef.current) {
+            clearInterval(countdownIntervalRef.current);
+            countdownIntervalRef.current = null;
+        }
+    }, []);
+
+    const resetToQrMode = useCallback(() => {
+        setDisplayMode('qr');
+        setCheckinSession(null);
+        setSessionRemainingSeconds(0);
+        setDoorUnlockStatus(null);
+    }, []);
+
+    const startCheckinCountdown = useCallback(
+        (seconds: number) => {
+            const safeSeconds = Math.max(0, Math.floor(seconds));
+            clearCountdown();
+            setSessionRemainingSeconds(safeSeconds);
+
+            if (safeSeconds <= 0) {
+                resetToQrMode();
+                return;
+            }
+
+            setDisplayMode('keypad');
+
+            countdownIntervalRef.current = setInterval(() => {
+                setSessionRemainingSeconds((previous) => {
+                    if (previous <= 1) {
+                        clearCountdown();
+                        resetToQrMode();
+                        return 0;
+                    }
+
+                    return previous - 1;
+                });
+            }, 1000);
+        },
+        [clearCountdown, resetToQrMode]
+    );
 
     const startPing = useCallback(() => {
         if (!identity) {
@@ -59,9 +108,11 @@ export function usePodSocket(options: UsePodSocketOptions = {}) {
 
     const disconnect = useCallback(() => {
         clearPing();
+        clearCountdown();
+        resetToQrMode();
         socketService.disconnect();
         setConnectionStatus('disconnected');
-    }, [clearPing]);
+    }, [clearCountdown, clearPing, resetToQrMode]);
 
     const requestLatestQr = useCallback(() => {
         if (!identity) {
@@ -81,6 +132,28 @@ export function usePodSocket(options: UsePodSocketOptions = {}) {
         socketService.sendPing(identity);
     }, [identity]);
 
+    const switchToQrMode = useCallback(() => {
+        clearCountdown();
+        resetToQrMode();
+    }, [clearCountdown, resetToQrMode]);
+
+    const switchToKeypadMode = useCallback(
+        (seconds = 300) => {
+            const safeSeconds = Math.max(1, Math.floor(seconds));
+
+            setCheckinSession((previous) => ({
+                pod_id: previous?.pod_id ?? identity?.pod_id ?? '',
+                booking_id: previous?.booking_id ?? 'MANUAL_SWITCH',
+                customer_name: previous?.customer_name ?? 'Manual switch',
+                action: 'SWITCH_TO_KEYPAD',
+                session_expires_in: safeSeconds,
+            }));
+
+            startCheckinCountdown(safeSeconds);
+        },
+        [identity?.pod_id, startCheckinCountdown]
+    );
+
     useEffect(() => {
         const unsubscribe = socketService.subscribe({
             onConnect: () => {
@@ -99,6 +172,8 @@ export function usePodSocket(options: UsePodSocketOptions = {}) {
             onDisconnect: () => {
                 setConnectionStatus('disconnected');
                 clearPing();
+                clearCountdown();
+                resetToQrMode();
             },
             onReconnectAttempt: () => {
                 if (identity) {
@@ -126,6 +201,27 @@ export function usePodSocket(options: UsePodSocketOptions = {}) {
                 setLastUpdatedAt(payload.updated_at ?? new Date().toISOString());
                 setError(null);
             },
+            onPodCheckinConfirmed: (payload) => {
+                if (identity?.pod_id && payload.pod_id && payload.pod_id !== identity.pod_id) {
+                    return;
+                }
+
+                if (payload.action !== 'SWITCH_TO_KEYPAD') {
+                    return;
+                }
+
+                setCheckinSession(payload);
+                setError(null);
+                startCheckinCountdown(payload.session_expires_in);
+            },
+            onDoorUnlockRequested: (payload) => {
+                if (identity?.pod_id && payload.pod_id && payload.pod_id !== identity.pod_id) {
+                    return;
+                }
+
+                setDoorUnlockStatus(payload);
+                setLastUpdatedAt(payload.requested_at || new Date().toISOString());
+            },
             onSocketError: (payload) => {
                 setConnectionStatus('error');
                 setError(typeof payload === 'string' ? payload : JSON.stringify(payload));
@@ -143,18 +239,34 @@ export function usePodSocket(options: UsePodSocketOptions = {}) {
         return () => {
             unsubscribe();
             clearPing();
+            clearCountdown();
             socketService.disconnect();
         };
-    }, [autoConnect, clearPing, connect, identity, startPing]);
+    }, [
+        autoConnect,
+        clearCountdown,
+        clearPing,
+        connect,
+        identity,
+        resetToQrMode,
+        startCheckinCountdown,
+        startPing,
+    ]);
 
     return {
         connectionStatus,
         currentQr,
         lastUpdatedAt,
+        displayMode,
+        checkinSession,
+        sessionRemainingSeconds,
+        doorUnlockStatus,
         error,
         connect,
         disconnect,
         requestLatestQr,
         sendPing,
+        switchToQrMode,
+        switchToKeypadMode,
     };
 }
