@@ -1,26 +1,14 @@
-import { useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-    Alert,
-    Keyboard,
-    KeyboardAvoidingView,
-    Platform,
-    Pressable,
-    ScrollView,
-    StyleSheet,
-    TextInput,
-    View,
-} from 'react-native';
-import QRCode from 'react-native-qrcode-svg';
+import { useLocalSearchParams } from "expo-router";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Alert, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import QRCode from "react-native-qrcode-svg";
 
-import { Text } from '@/components/Themed';
-import { useColorScheme } from '@/components/useColorScheme';
-import Colors from '@/constants/Colors';
-import { usePodSocket } from '@/hooks/usePodSocket';
-import { apiClient } from '@/services/apiClient';
-import { SOCKET_URL } from '@/services/socket/config';
-import type { SocketIdentity } from '@/services/socket/types';
-import { formatDateTimeVN } from '@/utils/dateTime';
+import { Text } from "@/components/Themed";
+import { useColorScheme } from "@/components/useColorScheme";
+import Colors from "@/constants/Colors";
+import { usePodSocket } from "@/hooks/usePodSocket";
+import { apiClient } from "@/services/apiClient";
+import { formatDateTimeVN } from "@/utils/dateTime";
 
 export default function DeviceSocketScreen() {
     const { deviceId, podId, deviceName, podCode } = useLocalSearchParams<{
@@ -30,540 +18,204 @@ export default function DeviceSocketScreen() {
         podCode?: string;
     }>();
 
-    const scheme = useColorScheme() ?? 'light';
+    const scheme = useColorScheme() ?? "light";
     const theme = Colors[scheme];
     const styles = useMemo(() => createStyles(theme), [theme]);
 
-    const identity = useMemo<SocketIdentity | null>(() => {
-        if (!deviceId || !podId) {
-            return null;
-        }
-
-        return {
-            device_id: String(deviceId),
-            pod_id: String(podId),
-        };
+    const identity = useMemo(() => {
+        if (!deviceId || !podId) return null;
+        return { device_id: String(deviceId), pod_id: String(podId) };
     }, [deviceId, podId]);
 
-    const {
-        connectionStatus,
-        currentQr,
-        lastUpdatedAt,
-        error,
-        displayMode,
-        checkinSession,
-        sessionRemainingSeconds,
-        doorUnlockStatus,
-        switchToQrMode,
-        switchToKeypadMode,
-    } = usePodSocket({
+    const { connectionStatus, currentQr, displayMode, checkinSession, sessionRemainingSeconds, switchToQrMode, switchToKeypadMode } = usePodSocket({
         identity,
         autoConnect: true,
     });
 
-    const [keypadCode, setKeypadCode] = useState('');
-    const [keyboardHeight, setKeyboardHeight] = useState(0);
-    const [openDoorError, setOpenDoorError] = useState<string | null>(null);
+    const [keypadCode, setKeypadCode] = useState("");
     const [isOpeningDoor, setIsOpeningDoor] = useState(false);
-    const keypadInputRef = useRef<TextInput>(null);
-    const scrollRef = useRef<ScrollView>(null);
-    const lastUnlockAlertKeyRef = useRef('');
+    const [doorSuccess, setDoorSuccess] = useState(false);
 
-    const handleChangeKeypadCode = useCallback((value: string) => {
-        const digitsOnly = value.replace(/\D/g, '').slice(0, 6);
-        setKeypadCode(digitsOnly);
-    }, []);
+    // Xử lý mở cửa
+    const handleOpenDoor = useCallback(
+        async (code: string) => {
+            if (!identity?.pod_id || isOpeningDoor) return;
 
-    const sessionRemainingLabel = useMemo(() => {
-        const minutes = Math.floor(sessionRemainingSeconds / 60);
-        const seconds = sessionRemainingSeconds % 60;
-        return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-    }, [sessionRemainingSeconds]);
+            try {
+                setIsOpeningDoor(true);
+                console.log("Payload:", { pod_id: identity.pod_id, key_token: code });
 
-    const handleOpenDoor = useCallback(async () => {
-        if (!identity?.pod_id) {
-            setOpenDoorError('Missing pod_id.');
-            return;
+                const response = await apiClient.post("/doors/open-door", {
+                    pod_id: identity.pod_id,
+                    key_token: code,
+                });
+                //@ts-ignore
+
+                console.log("Response thành công:", response?.data);
+
+                setDoorSuccess(true);
+                setKeypadCode("");
+                setTimeout(() => setDoorSuccess(false), 3000);
+            } catch (error: any) {
+                console.error("Lỗi Response:", error?.response?.data || error.message);
+                const msg = error?.response?.data?.message || "Mã PIN không đúng.";
+                Alert.alert("Cửa khóa", msg);
+                setKeypadCode("");
+            } finally {
+                setIsOpeningDoor(false);
+            }
+        },
+        [identity?.pod_id, isOpeningDoor],
+    );
+
+    // Bàn phím số
+    const onPressNumber = (num: string) => {
+        if (keypadCode.length < 6) {
+            const newCode = keypadCode + num;
+            setKeypadCode(newCode);
+            if (newCode.length === 6) {
+                handleOpenDoor(newCode);
+            }
         }
+    };
 
-        if (keypadCode.length !== 6) {
-            setOpenDoorError('Key token must be 6 digits.');
-            return;
-        }
-
-        try {
-            setIsOpeningDoor(true);
-            setOpenDoorError(null);
-
-            await apiClient.post('/doors/open-door', {
-                pod_id: identity.pod_id,
-                key_token: keypadCode,
-            });
-            setKeypadCode('');
-        } catch (openDoorRequestError) {
-            const message =
-                openDoorRequestError instanceof Error
-                    ? openDoorRequestError.message
-                    : 'Failed to call open-door API.';
-            setOpenDoorError(message);
-        } finally {
-            setIsOpeningDoor(false);
-        }
-    }, [identity?.pod_id, keypadCode]);
-
-    useEffect(() => {
-        const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
-        const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-
-        const showSub = Keyboard.addListener(showEvent, (event) => {
-            setKeyboardHeight(event.endCoordinates?.height ?? 0);
-        });
-
-        const hideSub = Keyboard.addListener(hideEvent, () => {
-            setKeyboardHeight(0);
-        });
-
-        return () => {
-            showSub.remove();
-            hideSub.remove();
-        };
-    }, []);
-
-    useEffect(() => {
-        if (!doorUnlockStatus?.message) {
-            return;
-        }
-
-        const alertKey = `${doorUnlockStatus.requested_at}-${doorUnlockStatus.type}-${doorUnlockStatus.message}`;
-        if (lastUnlockAlertKeyRef.current === alertKey) {
-            return;
-        }
-
-        lastUnlockAlertKeyRef.current = alertKey;
-        Alert.alert(
-            doorUnlockStatus.type === 'success' ? 'Open Door Success' : 'Open Door Status',
-            doorUnlockStatus.message
-        );
-    }, [doorUnlockStatus]);
-
+    const onDelete = () => setKeypadCode(keypadCode.slice(0, -1));
+    const dialPad = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
     return (
-        <KeyboardAvoidingView
-            style={styles.container}
-            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-            keyboardVerticalOffset={24}>
-            <ScrollView
-                ref={scrollRef}
-                style={styles.container}
-                contentContainerStyle={[
-                    styles.content,
-                    {
-                        paddingBottom: Math.max(42, keyboardHeight + 42),
-                    },
-                ]}
-                keyboardShouldPersistTaps="handled">
-                <Text style={styles.title}>Device Socket</Text>
-                <Text style={styles.subtitle}>Socket URL: {SOCKET_URL}</Text>
-
-                <View style={styles.card}>
-                    <Text style={styles.cardTitle}>Selected Device</Text>
-                    <Text style={styles.meta}>Device name: {deviceName ? String(deviceName) : 'N/A'}</Text>
-                    <Text style={styles.meta}>Pod code: {podCode ? String(podCode) : 'N/A'}</Text>
-                    <Text style={styles.meta}>Device ID: {identity?.device_id ?? 'N/A'}</Text>
-                    <Text style={styles.meta}>Pod ID: {identity?.pod_id ?? 'N/A'}</Text>
+        <View style={styles.container}>
+            <ScrollView contentContainerStyle={styles.scrollContent}>
+                {/* Status Header */}
+                <View style={styles.header}>
+                    <Text style={styles.podName}>{podCode || "POD-UNIT"}</Text>
+                    <View style={[styles.statusDot, { backgroundColor: connectionStatus === "connected" ? "#4CAF50" : "#FFC107" }]} />
                 </View>
 
-                <View style={styles.card}>
-                    <Text style={styles.cardTitle}>Connection</Text>
-                    <View style={styles.rowBetween}>
-                        <Text style={styles.label}>Status</Text>
-                        <View style={[styles.statusBadge, { backgroundColor: statusColor(connectionStatus, theme) }]}>
-                            <Text style={styles.statusText}>{connectionStatus.toUpperCase()}</Text>
+                <View style={styles.mainCard}>
+                    {doorSuccess ? (
+                        <View style={styles.successView}>
+                            <Text style={styles.successText}>CỬA ĐÃ MỞ</Text>
+                            <Text style={styles.successSub}>Cửa đã mở, mời bạn vào bên trong và đóng cửa lại sau khi vào nhé!</Text>
                         </View>
-                    </View>
-                    <Text style={styles.meta}>Last updated at (VN): {formatDateTimeVN(lastUpdatedAt)}</Text>
-                </View>
+                    ) : displayMode === "keypad" ? (
+                        <View style={styles.keypadWrapper}>
+                            <Text style={styles.modeTitle}>NHẬP MÃ CODE TẠI ĐÂY</Text>
 
-                <View style={styles.card}>
-                    <Text style={styles.cardTitle}>Checkin view</Text>
-                    {displayMode === 'keypad' ? (
-                        <>
-                            <View style={styles.keypadWrap}>
-                                <Text style={styles.keypadTitle}>KEYPAD MODE</Text>
-                                <Text style={styles.keypadHint}>Hide QR and show keypad on pod display.</Text>
-                                <Text style={styles.countdownLabel}>Session expires in</Text>
-                                <Text style={styles.countdownValue}>{sessionRemainingLabel}</Text>
+                            {/* Hiển thị mã PIN */}
+                            <View style={styles.pinDisplay}>
+                                {[...Array(6)].map((_, i) => (
+                                    <View key={i} style={[styles.dot, keypadCode.length > i && styles.dotFilled]} />
+                                ))}
                             </View>
-                            <Pressable
-                                style={styles.pinBoxesRow}
-                                onPress={() => keypadInputRef.current?.focus()}>
-                                {Array.from({ length: 6 }).map((_, index) => {
-                                    const digit = keypadCode[index] ?? '';
-                                    const isActive = index === keypadCode.length && keypadCode.length < 6;
 
-                                    return (
-                                        <View
-                                            key={`digit-${index}`}
-                                            style={[
-                                                styles.pinBox,
-                                                isActive ? styles.pinBoxActive : null,
-                                                digit ? styles.pinBoxFilled : null,
-                                            ]}>
-                                            <Text style={styles.pinDigit}>{digit}</Text>
-                                        </View>
-                                    );
-                                })}
-                            </Pressable>
-                            <TextInput
-                                ref={keypadInputRef}
-                                value={keypadCode}
-                                onChangeText={handleChangeKeypadCode}
-                                onFocus={() => {
-                                    setTimeout(() => {
-                                        scrollRef.current?.scrollToEnd({ animated: true });
-                                    }, 120);
-                                }}
-                                keyboardType="number-pad"
-                                maxLength={6}
-                                style={styles.hiddenInput}
-                            />
-                            <Text style={styles.meta}>Customer: {checkinSession?.customer_name || 'N/A'}</Text>
-                            <Text style={styles.meta}>Booking ID: {checkinSession?.booking_id || 'N/A'}</Text>
-                            <Pressable
-                                style={[
-                                    styles.openDoorButton,
-                                    (isOpeningDoor || keypadCode.length !== 6) ? styles.openDoorButtonDisabled : null,
-                                ]}
-                                onPress={handleOpenDoor}
-                                disabled={isOpeningDoor || keypadCode.length !== 6}>
-                                <Text style={styles.openDoorButtonText}>
-                                    {isOpeningDoor ? 'Opening...' : 'Open'}
-                                </Text>
-                            </Pressable>
-                            {doorUnlockStatus?.message ? (
-                                <Text
-                                    style={[
-                                        styles.unlockStatusText,
-                                        doorUnlockStatus.type === 'success'
-                                            ? styles.unlockStatusSuccess
-                                            : styles.unlockStatusError,
-                                    ]}>
-                                    Status: {doorUnlockStatus.message}
-                                </Text>
-                            ) : null}
-                            {openDoorError ? <Text style={styles.unlockStatusError}>Status: {openDoorError}</Text> : null}
-                            <Pressable style={styles.physicalButton} onPress={switchToQrMode}>
-                                <Text style={styles.physicalButtonText}>Back to QR (Physical Button)</Text>
-                            </Pressable>
-                        </>
+                            {/* Bàn phím số */}
+                            <View style={styles.keypadGrid}>
+                                {dialPad.map((num) => (
+                                    <Pressable key={num} style={styles.key} onPress={() => onPressNumber(num)}>
+                                        <Text style={styles.keyText}>{num}</Text>
+                                    </Pressable>
+                                ))}
+
+                                {/* Hàng cuối cùng */}
+                                <Pressable style={styles.key} onPress={switchToQrMode}>
+                                    <Text style={[styles.keyText, { fontSize: 14, color: "#888" }]}>QR</Text>
+                                </Pressable>
+                                <Pressable style={styles.key} onPress={() => onPressNumber("0")}>
+                                    <Text style={styles.keyText}>0</Text>
+                                </Pressable>
+                                <Pressable style={styles.key} onPress={onDelete}>
+                                    <Text style={[styles.keyText, { fontSize: 14, color: "#FF5252" }]}>XÓA</Text>
+                                </Pressable>
+                            </View>
+
+                            <Text style={styles.timerValue}>
+                                Hết hạn sau: {Math.floor(sessionRemainingSeconds / 60)}:{String(sessionRemainingSeconds % 60).padStart(2, "0")}
+                            </Text>
+                        </View>
                     ) : (
-                        <>
-                            {currentQr?.qr_token ? (
-                                <View style={styles.qrWrap}>
-                                    <QRCode value={currentQr.qr_token} size={170} backgroundColor="white" color="black" />
-                                </View>
-                            ) : (
-                                <View style={styles.qrPlaceholder}>
-                                    <Text style={styles.qrPlaceholderText}>Chua co QR token</Text>
-                                </View>
-                            )}
-                            <Text style={styles.meta}>Expires at (VN): {formatDateTimeVN(currentQr?.expires_at)}</Text>
-                            <Text style={styles.meta}>Is active: {String(currentQr?.is_active ?? false)}</Text>
-                            <Pressable style={styles.switchToKeypadButton} onPress={() => switchToKeypadMode(300)}>
-                                <Text style={styles.switchToKeypadButtonText}>Switch to Keypad</Text>
+                        <View style={styles.qrWrapper}>
+                            <Text style={styles.modeTitle}>QUÉT MÃ QR</Text>
+                            <View style={styles.qrContainer}>
+                                {currentQr?.qr_token ? <QRCode value={currentQr.qr_token} size={200} /> : <Text>Đang tạo mã...</Text>}
+                            </View>
+                            <Pressable style={styles.btnSwitch} onPress={() => switchToKeypadMode(300)}>
+                                <Text style={styles.btnSwitchText}>NHẬP MÃ PIN</Text>
                             </Pressable>
-                        </>
+                        </View>
                     )}
                 </View>
-
-                {error ? (
-                    <View style={styles.errorCard}>
-                        <Text style={styles.errorTitle}>Socket Error</Text>
-                        <Text style={styles.errorText}>{error}</Text>
-                    </View>
-                ) : null}
-
             </ScrollView>
-        </KeyboardAvoidingView>
+        </View>
     );
 }
 
-type ThemeColors = (typeof Colors)['light'];
-
-function statusColor(status: string, theme: ThemeColors) {
-    if (status === 'connected') return theme.success;
-    if (status === 'connecting' || status === 'reconnecting') return theme.warning;
-    if (status === 'error') return theme.error;
-    return theme.border;
-}
-
-function createStyles(theme: ThemeColors) {
+function createStyles(theme: any) {
     return StyleSheet.create({
-        container: {
-            flex: 1,
-            backgroundColor: theme.background,
+        container: { flex: 1, backgroundColor: "#000" }, // Nền đen sâu cực kỳ chuyên nghiệp
+        scrollContent: { padding: 20, flexGrow: 1, justifyContent: "center" },
+        header: {
+            flexDirection: "row",
+            alignItems: "center",
+            alignSelf: "center",
+            marginBottom: 30,
+            backgroundColor: "#1A1A1A",
+            paddingHorizontal: 15,
+            paddingVertical: 8,
+            borderRadius: 20,
         },
-        content: {
-            padding: 16,
-            gap: 12,
+        podName: { color: "#AAA", fontWeight: "600", marginRight: 8, fontSize: 12 },
+        statusDot: { width: 6, height: 6, borderRadius: 3 },
+        mainCard: { backgroundColor: "#000", borderRadius: 40, padding: 20, minHeight: 550, justifyContent: "center" },
+        modeTitle: { color: "#444", letterSpacing: 3, fontWeight: "700", marginBottom: 40, textAlign: "center", fontSize: 14 },
+
+        // PIN Display Dots
+        pinDisplay: { flexDirection: "row", justifyContent: "center", gap: 15, marginBottom: 50 },
+        dot: { width: 14, height: 14, borderRadius: 7, borderWidth: 1, borderColor: "#333" },
+        dotFilled: { backgroundColor: "#00E676", borderColor: "#00E676", shadowColor: "#00E676", shadowOpacity: 0.5, shadowRadius: 5 },
+
+        // Keypad Grid - Cố định 3 cột
+        keypadGrid: {
+            flexDirection: "row",
+            flexWrap: "wrap",
+            width: 280, // Cố định chiều rộng để chia cột chuẩn
+            alignSelf: "center",
+            justifyContent: "space-between",
+            gap: 20,
         },
-        title: {
-            fontSize: 28,
-            fontWeight: '800',
-            color: theme.primaryDark,
-        },
-        subtitle: {
-            color: theme.textMuted,
-            fontSize: 12,
-        },
-        card: {
-            backgroundColor: theme.card,
+        key: {
+            width: 75,
+            height: 75,
+            borderRadius: 40,
+            backgroundColor: "#111",
+            justifyContent: "center",
+            alignItems: "center",
             borderWidth: 1,
-            borderColor: theme.border,
-            borderRadius: 14,
-            padding: 14,
-            gap: 8,
+            borderColor: "#222",
         },
-        cardTitle: {
-            color: theme.text,
-            fontWeight: '700',
-            fontSize: 16,
+        keyText: { color: "#FFF", fontSize: 26, fontWeight: "400" },
+
+        // Success State
+        successView: { alignItems: "center" },
+        successCircle: {
+            width: 100,
+            height: 100,
+            borderRadius: 50,
+            backgroundColor: "#00E67615",
+            justifyContent: "center",
+            alignItems: "center",
+            marginBottom: 20,
         },
-        rowBetween: {
-            flexDirection: 'row',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-        },
-        label: {
-            color: theme.textMuted,
-            fontSize: 13,
-        },
-        statusBadge: {
-            borderRadius: 999,
-            paddingHorizontal: 10,
-            paddingVertical: 4,
-        },
-        statusText: {
-            color: theme.white,
-            fontSize: 11,
-            fontWeight: '700',
-        },
-        meta: {
-            color: theme.text,
-            fontSize: 13,
-        },
-        qrWrap: {
-            marginTop: 2,
-            alignItems: 'center',
-            justifyContent: 'center',
-            borderRadius: 12,
-            backgroundColor: theme.white,
-            padding: 12,
-            alignSelf: 'center',
-        },
-        qrPlaceholder: {
-            marginTop: 2,
-            borderRadius: 12,
-            borderWidth: 1,
-            borderColor: theme.border,
-            backgroundColor: theme.surface,
-            alignItems: 'center',
-            justifyContent: 'center',
-            minHeight: 140,
-            paddingHorizontal: 16,
-        },
-        qrPlaceholderText: {
-            color: theme.textMuted,
-            fontSize: 12,
-            fontWeight: '600',
-        },
-        keypadWrap: {
-            marginTop: 2,
-            borderRadius: 12,
-            borderWidth: 1,
-            borderColor: theme.primary,
-            backgroundColor: theme.primaryBg,
-            paddingVertical: 16,
-            paddingHorizontal: 12,
-            alignItems: 'center',
-            gap: 5,
-        },
-        keypadTitle: {
-            color: theme.primaryDark,
-            fontSize: 18,
-            fontWeight: '800',
-            letterSpacing: 1,
-        },
-        keypadHint: {
-            color: theme.textMuted,
-            fontSize: 12,
-            textAlign: 'center',
-        },
-        countdownLabel: {
-            marginTop: 6,
-            color: theme.text,
-            fontWeight: '600',
-            fontSize: 12,
-        },
-        countdownValue: {
-            color: theme.primaryDark,
-            fontWeight: '800',
-            fontSize: 28,
-        },
-        pinBoxesRow: {
-            marginTop: 4,
-            flexDirection: 'row',
-            justifyContent: 'space-between',
-            gap: 8,
-        },
-        pinBox: {
-            flex: 1,
-            minHeight: 48,
-            borderRadius: 10,
-            borderWidth: 1,
-            borderColor: theme.border,
-            backgroundColor: theme.surface,
-            alignItems: 'center',
-            justifyContent: 'center',
-        },
-        pinBoxActive: {
-            borderColor: theme.primary,
-            backgroundColor: theme.primaryBg,
-        },
-        pinBoxFilled: {
-            borderColor: theme.primaryDark,
-            backgroundColor: theme.primaryBg,
-        },
-        pinDigit: {
-            color: theme.text,
-            fontSize: 22,
-            fontWeight: '700',
-        },
-        hiddenInput: {
-            position: 'absolute',
-            opacity: 0,
-            width: 1,
-            height: 1,
-        },
-        physicalButton: {
-            marginTop: 8,
-            borderRadius: 999,
-            backgroundColor: theme.black,
-            paddingVertical: 12,
-            paddingHorizontal: 16,
-            alignItems: 'center',
-            justifyContent: 'center',
-            borderWidth: 2,
-            borderColor: '#3a3a3a',
-        },
-        physicalButtonText: {
-            color: theme.white,
-            fontSize: 12,
-            fontWeight: '700',
-        },
-        switchToKeypadButton: {
-            marginTop: 8,
-            borderRadius: 10,
-            backgroundColor: theme.primary,
-            paddingVertical: 10,
-            alignItems: 'center',
-            justifyContent: 'center',
-        },
-        switchToKeypadButtonText: {
-            color: theme.white,
-            fontSize: 13,
-            fontWeight: '700',
-        },
-        openDoorButton: {
-            marginTop: 8,
-            borderRadius: 10,
-            backgroundColor: theme.success,
-            paddingVertical: 11,
-            alignItems: 'center',
-            justifyContent: 'center',
-        },
-        openDoorButtonDisabled: {
-            opacity: 0.5,
-        },
-        openDoorButtonText: {
-            color: theme.white,
-            fontSize: 14,
-            fontWeight: '800',
-        },
-        unlockStatusText: {
-            marginTop: 8,
-            fontSize: 12,
-            fontWeight: '600',
-        },
-        unlockStatusSuccess: {
-            color: theme.success,
-        },
-        unlockStatusError: {
-            marginTop: 8,
-            color: theme.error,
-            fontSize: 12,
-            fontWeight: '600',
-        },
-        errorCard: {
-            backgroundColor: theme.secondaryBg,
-            borderWidth: 1,
-            borderColor: theme.error,
-            borderRadius: 14,
-            padding: 14,
-            gap: 6,
-        },
-        errorTitle: {
-            color: theme.error,
-            fontWeight: '800',
-            fontSize: 14,
-        },
-        errorText: {
-            color: theme.text,
-            fontSize: 13,
-        },
-        actionsRow: {
-            flexDirection: 'row',
-            gap: 10,
-        },
-        primaryButton: {
-            flex: 1,
-            backgroundColor: theme.primary,
-            borderRadius: 10,
-            paddingVertical: 12,
-            alignItems: 'center',
-            justifyContent: 'center',
-        },
-        primaryButtonText: {
-            color: theme.white,
-            fontWeight: '700',
-            fontSize: 13,
-        },
-        secondaryButton: {
-            flex: 1,
-            backgroundColor: theme.secondary,
-            borderRadius: 10,
-            paddingVertical: 12,
-            alignItems: 'center',
-            justifyContent: 'center',
-        },
-        secondaryButtonText: {
-            color: theme.white,
-            fontWeight: '700',
-            fontSize: 13,
-        },
-        ghostButton: {
-            flex: 1,
-            backgroundColor: theme.surface,
-            borderWidth: 1,
-            borderColor: theme.border,
-            borderRadius: 10,
-            paddingVertical: 12,
-            alignItems: 'center',
-            justifyContent: 'center',
-        },
-        ghostButtonText: {
-            color: theme.text,
-            fontWeight: '700',
-            fontSize: 13,
-        },
+        successIcon: { fontSize: 40 },
+        successText: { color: "#00E676", fontSize: 28, fontWeight: "bold", letterSpacing: 2 },
+        successSub: { color: "#666", marginTop: 10, fontSize: 16 },
+
+        // QR State
+        qrWrapper: { alignItems: "center" },
+        qrContainer: { padding: 20, backgroundColor: "#FFF", borderRadius: 30, marginBottom: 40 },
+        btnSwitch: { paddingVertical: 15, paddingHorizontal: 30, borderRadius: 30, backgroundColor: "#111", borderWidth: 1, borderColor: "#333" },
+        btnSwitchText: { color: "#666", fontWeight: "700", letterSpacing: 1 },
+
+        timerValue: { color: "#333", marginTop: 40, textAlign: "center", fontSize: 12, fontWeight: "600" },
+        footerInfo: { color: "#222", textAlign: "center", marginTop: 20, fontSize: 10 },
+        keypadWrapper: { width: "100%" },
     });
 }

@@ -1,18 +1,11 @@
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-    ActivityIndicator,
-    FlatList,
-    Pressable,
-    RefreshControl,
-    StyleSheet,
-    View,
-} from 'react-native';
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, View } from "react-native";
 
-import { Text } from '@/components/Themed';
-import { useColorScheme } from '@/components/useColorScheme';
-import Colors from '@/constants/Colors';
-import { apiClient } from '@/services/apiClient';
+import { Text } from "@/components/Themed";
+import { useColorScheme } from "@/components/useColorScheme";
+import Colors from "@/constants/Colors";
+import { apiClient } from "@/services/apiClient";
 
 type PodSummary = {
     id: string;
@@ -48,27 +41,27 @@ const GRID_COLUMNS = 4;
 
 function suffixOrder(value: string) {
     const upper = value.toUpperCase();
-    if (upper === 'L') return 0;
-    if (upper === 'U') return 1;
+    if (upper === "L") return 0;
+    if (upper === "U") return 1;
     return 2;
 }
 
 function comparePodCode(aCode?: string, bCode?: string) {
-    const a = (aCode ?? '').trim();
-    const b = (bCode ?? '').trim();
+    const a = (aCode ?? "").trim();
+    const b = (bCode ?? "").trim();
 
     const codeRegex = /^([A-Za-z]+)(\d+)([A-Za-z]*)$/;
     const aMatch = a.match(codeRegex);
     const bMatch = b.match(codeRegex);
 
     if (!aMatch || !bMatch) {
-        return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+        return a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
     }
 
     const [, aPrefix, aNumber, aSuffix] = aMatch;
     const [, bPrefix, bNumber, bSuffix] = bMatch;
 
-    const prefixCompare = aPrefix.localeCompare(bPrefix, undefined, { sensitivity: 'base' });
+    const prefixCompare = aPrefix.localeCompare(bPrefix, undefined, { sensitivity: "base" });
     if (prefixCompare !== 0) {
         return prefixCompare;
     }
@@ -88,7 +81,7 @@ export default function PodClusterDevicesScreen() {
         clusterName?: string;
     }>();
 
-    const scheme = useColorScheme() ?? 'light';
+    const scheme = useColorScheme() ?? "light";
     const theme = Colors[scheme];
     const styles = useMemo(() => createStyles(theme), [theme]);
 
@@ -97,35 +90,35 @@ export default function PodClusterDevicesScreen() {
     const [isRefreshing, setIsRefreshing] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    const fetchDevices = useCallback(async (refresh = false) => {
-        if (!clusterId) {
-            setIsLoading(false);
-            setError('Missing clusterId');
-            return;
-        }
+    const fetchDevices = useCallback(
+        async (refresh = false) => {
+            if (!clusterId) {
+                setIsLoading(false);
+                setError("Missing clusterId");
+                return;
+            }
 
-        if (refresh) {
-            setIsRefreshing(true);
-        } else {
-            setIsLoading(true);
-        }
+            if (refresh) {
+                setIsRefreshing(true);
+            } else {
+                setIsLoading(true);
+            }
 
-        setError(null);
+            setError(null);
 
-        try {
-            const response = await apiClient.get<ByClusterResponse>(
-                `/pod-devices/by-cluster/${encodeURIComponent(clusterId)}`
-            );
-            setClusterData(response.data);
-        } catch (fetchError) {
-            const message =
-                fetchError instanceof Error ? fetchError.message : 'Failed to fetch cluster devices';
-            setError(message);
-        } finally {
-            setIsLoading(false);
-            setIsRefreshing(false);
-        }
-    }, [clusterId]);
+            try {
+                const response = await apiClient.get<ByClusterResponse>(`/pod-devices/by-cluster/${encodeURIComponent(clusterId)}`);
+                setClusterData(response.data);
+            } catch (fetchError) {
+                const message = fetchError instanceof Error ? fetchError.message : "Failed to fetch cluster devices";
+                setError(message);
+            } finally {
+                setIsLoading(false);
+                setIsRefreshing(false);
+            }
+        },
+        [clusterId],
+    );
 
     useEffect(() => {
         fetchDevices();
@@ -140,7 +133,7 @@ export default function PodClusterDevicesScreen() {
         return (
             <View style={styles.centerState}>
                 <ActivityIndicator size="large" color={theme.primary} />
-                <Text style={styles.stateText}>Loading cluster devices...</Text>
+                <Text style={styles.stateText}>Đang tải...</Text>
             </View>
         );
     }
@@ -148,14 +141,14 @@ export default function PodClusterDevicesScreen() {
     if (error) {
         return (
             <View style={styles.centerState}>
-                <Text style={styles.errorTitle}>Cannot load cluster devices</Text>
+                <Text style={styles.errorTitle}>Không tải được danh sách phòng trong cụm.</Text>
                 <Text style={styles.stateText}>{error}</Text>
                 <View style={styles.errorActions}>
                     <Pressable style={styles.retryButton} onPress={() => fetchDevices()}>
-                        <Text style={styles.retryText}>Retry</Text>
+                        <Text style={styles.retryText}>Thử lại</Text>
                     </Pressable>
                     <Pressable style={styles.backButton} onPress={() => router.back()}>
-                        <Text style={styles.backText}>Back</Text>
+                        <Text style={styles.backText}>Trở ra</Text>
                     </Pressable>
                 </View>
             </View>
@@ -169,19 +162,11 @@ export default function PodClusterDevicesScreen() {
             numColumns={GRID_COLUMNS}
             contentContainerStyle={styles.listContent}
             columnWrapperStyle={styles.rowWrap}
-            refreshControl={
-                <RefreshControl
-                    refreshing={isRefreshing}
-                    onRefresh={() => fetchDevices(true)}
-                    tintColor={theme.primary}
-                />
-            }
+            refreshControl={<RefreshControl refreshing={isRefreshing} onRefresh={() => fetchDevices(true)} tintColor={theme.primary} />}
             ListHeaderComponent={
                 <View style={styles.headerWrap}>
-                    <Text style={styles.headerTitle}>{clusterData?.cluster_name ?? clusterName ?? 'Cluster'}</Text>
-                    <Text style={styles.headerSubTitle}>
-                        Total pods: {clusterData?.total_pods ?? 0} | Total devices: {clusterData?.total_devices ?? 0}
-                    </Text>
+                    <Text style={styles.headerTitle}>{clusterData?.cluster_name ?? clusterName ?? "Cluster"}</Text>
+                    <Text style={styles.headerSubTitle}>Tổng số pod: {clusterData?.total_pods ?? 0}</Text>
                 </View>
             }
             renderItem={({ item }) => {
@@ -190,23 +175,19 @@ export default function PodClusterDevicesScreen() {
                         style={styles.deviceTile}
                         onPress={() =>
                             router.push({
-                                pathname: '/device-socket',
+                                pathname: "/device-socket",
                                 params: {
                                     deviceId: item.device_id,
                                     podId: item.pod_id,
                                     deviceName: item.device_name,
-                                    podCode: item.pod?.code ?? '',
+                                    podCode: item.pod?.code ?? "",
                                 },
                             })
-                        }>
+                        }
+                    >
                         <View style={styles.tileHead}>
-                            <Text style={styles.podCode}>{item.pod?.code ?? 'N/A'}</Text>
-                            <View
-                                style={[
-                                    styles.statusDot,
-                                    { backgroundColor: item.is_online ? theme.success : theme.error },
-                                ]}
-                            />
+                            <Text style={styles.podCode}>{item.pod?.code ?? "N/A"}</Text>
+                            {/* <View style={[styles.statusDot, { backgroundColor: item.is_online ? theme.success : theme.error }]} /> */}
                         </View>
                         <Text style={styles.deviceName} numberOfLines={2}>
                             {item.device_name}
@@ -219,14 +200,14 @@ export default function PodClusterDevicesScreen() {
             }}
             ListEmptyComponent={
                 <View style={styles.centerState}>
-                    <Text style={styles.stateText}>No devices found in this cluster.</Text>
+                    <Text style={styles.stateText}>Không tìm thấy phòng nào trong cụm này.</Text>
                 </View>
             }
         />
     );
 }
 
-type ThemeColors = (typeof Colors)['light'];
+type ThemeColors = (typeof Colors)["light"];
 
 function createStyles(theme: ThemeColors) {
     return StyleSheet.create({
@@ -242,7 +223,7 @@ function createStyles(theme: ThemeColors) {
         },
         headerTitle: {
             fontSize: 22,
-            fontWeight: '800',
+            fontWeight: "800",
             color: theme.primaryDark,
         },
         headerSubTitle: {
@@ -250,7 +231,7 @@ function createStyles(theme: ThemeColors) {
             color: theme.textMuted,
         },
         rowWrap: {
-            justifyContent: 'space-between',
+            justifyContent: "space-between",
             marginBottom: 8,
             gap: 8,
         },
@@ -265,15 +246,15 @@ function createStyles(theme: ThemeColors) {
             gap: 6,
         },
         tileHead: {
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'space-between',
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
             gap: 6,
         },
         podCode: {
             color: theme.primaryDark,
             fontSize: 13,
-            fontWeight: '800',
+            fontWeight: "800",
         },
         statusDot: {
             width: 9,
@@ -283,7 +264,7 @@ function createStyles(theme: ThemeColors) {
         deviceName: {
             color: theme.text,
             fontSize: 12,
-            fontWeight: '600',
+            fontWeight: "600",
             lineHeight: 16,
         },
         deviceId: {
@@ -292,23 +273,23 @@ function createStyles(theme: ThemeColors) {
         },
         centerState: {
             flex: 1,
-            justifyContent: 'center',
-            alignItems: 'center',
+            justifyContent: "center",
+            alignItems: "center",
             padding: 24,
             backgroundColor: theme.background,
             gap: 10,
         },
         stateText: {
             color: theme.textMuted,
-            textAlign: 'center',
+            textAlign: "center",
         },
         errorTitle: {
             color: theme.error,
-            fontWeight: '700',
+            fontWeight: "700",
             fontSize: 16,
         },
         errorActions: {
-            flexDirection: 'row',
+            flexDirection: "row",
             gap: 8,
             marginTop: 6,
         },
@@ -320,7 +301,7 @@ function createStyles(theme: ThemeColors) {
         },
         retryText: {
             color: theme.white,
-            fontWeight: '700',
+            fontWeight: "700",
             fontSize: 13,
         },
         backButton: {
@@ -333,7 +314,7 @@ function createStyles(theme: ThemeColors) {
         },
         backText: {
             color: theme.text,
-            fontWeight: '700',
+            fontWeight: "700",
             fontSize: 13,
         },
     });
